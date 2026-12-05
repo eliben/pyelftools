@@ -1,4 +1,5 @@
 """Symbol table decoding and buffer bounds."""
+import struct
 import unittest
 from io import BytesIO
 from tempfile import TemporaryFile
@@ -7,6 +8,7 @@ from unittest.mock import Mock
 
 from elftools.common.exceptions import ELFParseError
 from elftools.construct import Container
+from elftools.elf.dynamic import _DynamicStringTable
 from elftools.elf.sections import StringTableSection, SymbolTableSection
 from elftools.elf.structs import ELFStructs
 
@@ -75,6 +77,88 @@ class TestSymbolTableBounds(unittest.TestCase):
                 section.stream.truncate(section['sh_size'] - 1)
                 with self.assertRaises(ELFParseError):
                     list(table.iter_symbols())
+
+
+class TestSymbolTableDecoding(unittest.TestCase):
+    def test_matches_construct(self):
+        # Exercise both byte orders, both layouts, all st_info/st_other byte
+        # values, and named/unnamed section indices against the original parser.
+        indices = (0, 42, 0xff00, 0xfff1, 0xfff2, 0xffff)
+        names = (0, 1, 3, 6)
+        for elfclass in (32, 64):
+            value = 0x12345678 if elfclass == 32 else 0x123456789abcdef0
+            size = 0x87654321 if elfclass == 32 else 0xfedcba9876543210
+            for little_endian in (False, True):
+                fmt = ('<' if little_endian else '>') + ('IIIBBH' if elfclass == 32 else 'IBBHQQ')
+                for padding in (0, 8):
+                    with self.subTest(elfclass=elfclass, little_endian=little_endian,
+                                      padding=padding):
+                        records = []
+                        for byte in range(256):
+                            name = names[byte % len(names)]
+                            index = indices[byte % len(indices)]
+                            fields = ((name, value, size, byte, 255 - byte, index)
+                                      if elfclass == 32 else
+                                      (name, byte, 255 - byte, index, value, size))
+                            records.append(struct.pack(fmt, *fields) + b'\xa5' * padding)
+                        table = make_symbol_table(
+                            b''.join(records), b'\0name\0\xff\0', elfclass=elfclass,
+                            little_endian=little_endian, entsize=len(records[0]))
+                        self.assertEqual(table.num_symbols(), len(records))
+                        singles = [table.get_symbol(i) for i in range(len(records))]
+                        iterated = list(table.iter_symbols())
+                        self.assertEqual(len(iterated), len(records))
+                        for record, single, symbol in zip(records, singles, iterated):
+                            expected = table.structs.Elf_Sym.parse(record)
+                            name = table.stringtable.get_string(expected['st_name'])
+                            self.assertEqual(single.entry, expected)
+                            self.assertEqual(symbol.entry, expected)
+                            self.assertEqual(single.name, name)
+                            self.assertEqual(symbol.name, name)
+
+    def test_symbols_do_not_share_mutable_containers(self):
+        table = make_symbol_table(bytes(48))
+        symbols = [table.get_symbol(0), table.get_symbol(0), table.get_symbol(1)]
+        symbols.extend(table.iter_symbols())
+        symbols[0].entry['st_value'] = 123
+        symbols[0]['st_info']['type'] = 'changed'
+        symbols[0]['st_other']['visibility'] = 'changed'
+        for symbol in [*symbols[1:], table.get_symbol(0)]:
+            self.assertIsInstance(symbol.entry, Container)
+            self.assertIsInstance(symbol['st_info'], Container)
+            self.assertIsInstance(symbol['st_other'], Container)
+            self.assertEqual(symbol['st_value'], 0)
+            self.assertEqual(symbol['st_info']['type'], 'STT_NOTYPE')
+            self.assertEqual(symbol['st_other']['visibility'], 'STV_DEFAULT')
+
+    def test_string_table_fallback(self):
+        record = struct.pack('<IBBHQQ', 6, 0, 0, 0, 0, 0)
+        for data, table_size, expected in (
+            (b'prefixhello\0', 6, 'hello'),  # Name starts outside the table.
+            (b'prefixhello\0', 8, 'hello'),  # Terminator is outside the table.
+            (b'prefixhello', 11, ''),       # No terminator before EOF.
+            (b'prefix', 6, ''),            # Name starts at EOF.
+        ):
+            with self.subTest(data=data, table_size=table_size):
+                table = make_symbol_table(record, data)
+                table.stringtable.header['sh_size'] = table_size
+                self.assertEqual(table.get_symbol(0).name, expected)
+                self.assertEqual(next(table.iter_symbols()).name, expected)
+
+    def test_dynamic_string_table(self):
+        table = make_symbol_table()
+        table.stringtable = _DynamicStringTable(BytesIO(b'prefixhello\0'), 6)
+        self.assertEqual(table.get_symbol(0).name, 'hello')
+        self.assertEqual(next(table.iter_symbols()).name, 'hello')
+
+    def test_empty_table_and_invalid_indices(self):
+        for data in (b'', bytes(48)):
+            with self.subTest(size=len(data)):
+                table = make_symbol_table(data)
+                self.assertEqual(len(list(table.iter_symbols())), table.num_symbols())
+                for index in (-1, table.num_symbols(), 2**64):
+                    with self.assertRaisesRegex(ELFParseError, 'Symbol index .* out of range'):
+                        table.get_symbol(index)
 
 
 if __name__ == '__main__':
