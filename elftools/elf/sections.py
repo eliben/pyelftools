@@ -290,12 +290,12 @@ class SymbolTableSection(Section):
         """
         sfmt = self._sym_struct
         data = self._symtab_data
-        if self['sh_entsize'] == sfmt.size and len(data) == self['sh_size']:
+        if self['sh_entsize'] == sfmt.size:
             make_symbol = self._make_symbol
             for fields in sfmt.iter_unpack(data):
                 yield make_symbol(fields)
         else:
-            # Padded entries or a truncated table
+            # Padded entries
             for i in range(self.num_symbols()):
                 yield self.get_symbol(i)
 
@@ -329,8 +329,7 @@ class SymbolTableSection(Section):
             rather than in __init__ since users may replace the stream
             after constructing the section.
         """
-        self.stream.seek(self['sh_offset'])
-        return self.stream.read(self['sh_size'])
+        return stream_read(self.stream, self['sh_offset'], self['sh_size'])
 
     @cached_property
     def _strtab_data(self) -> bytes | None:
@@ -341,8 +340,7 @@ class SymbolTableSection(Section):
         strtab = self.stringtable
         if not isinstance(strtab, StringTableSection) or strtab.compressed:
             return None
-        strtab.stream.seek(strtab['sh_offset'])
-        return strtab.stream.read(strtab['sh_size'])
+        return stream_read(strtab.stream, strtab['sh_offset'], strtab['sh_size'])
 
     def _get_name(self, st_name: int) -> str:
         strdata = self._strtab_data
