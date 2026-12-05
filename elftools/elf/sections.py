@@ -238,6 +238,15 @@ class SymbolTableIndexSection(Section):
 class SymbolTableSection(Section):
     """ ELF symbol table section. Has an associated StringTableSection that's
         passed in the constructor.
+
+        On first symbol access, the complete symbol table and its uncompressed
+        StringTableSection, if any, are read into memory. These raw bytes are
+        retained for this section object's lifetime and are not refreshed from
+        the streams. Memory use and initial read cost are proportional to the
+        combined table size, even when only one symbol is requested. This trades
+        memory and first-lookup latency for faster iteration and repeated
+        lookups. Decoded Symbol objects are created on demand and are not
+        cached.
     """
     def __init__(
         self,
@@ -260,6 +269,9 @@ class SymbolTableSection(Section):
 
     def get_symbol(self, n: int) -> Symbol:
         """ Get the symbol at index #n from the table (Symbol object)
+
+            The first lookup loads the table buffers described in the class
+            docstring; subsequent lookups decode only the requested entry.
         """
         # Decode the entry straight from the table bytes with a plain struct;
         # going through the construct Elf_Sym parser per symbol dominates the
