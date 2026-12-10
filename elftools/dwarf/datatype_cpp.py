@@ -82,10 +82,14 @@ def parse_cpp_datatype(var_die: DIE) -> TypeDesc:
             else:
                 retval_type = "void "
 
-            if mods and mods[-1] == 'pointer':
-                mods.pop()
-                t.modifiers = tuple(mods)
-                t.name = f"{retval_type}({ptr_prefix}*)({params})"
+            # Pointers/references to the function go inside the parentheses:
+            # int (*)(int), int (&)(int), int (*&)(int), int (*const)(int)
+            declarator = list(mods)
+            while declarator and declarator[0] in ('const', 'volatile'):
+                declarator.pop(0)
+            if declarator:
+                t.modifiers = tuple(mods[:len(mods) - len(declarator)])
+                t.name = f"{retval_type}({ptr_prefix}{_format_modifiers(declarator)})({params})"
             else:
                 t.name = f"{retval_type}({params})"
             return t
@@ -158,9 +162,11 @@ class TypeDesc:
 
         parts = []
         # Initial const/volatile applies to the var ifself, other consts apply to the pointee
-        if mods and mods[0] in ('const', 'volatile'):
-            parts.append(mods[0])
+        leading_cv = []
+        while mods and mods[0] in ('const', 'volatile'):
+            leading_cv.append(mods[0])
             mods = mods[1:]
+        parts.extend(_ordered_cv(leading_cv))
 
         # ref->const in the end, const goes in front
         if mods[-2:] == ("reference", "const"):
@@ -171,16 +177,51 @@ class TypeDesc:
             name = '::'.join(self.scopes)+'::' + name
         parts.append(name)
 
-        if mods:
-            parts.append("".join(cpp_symbols[mod] for mod in mods))
-
         if self.dimensions:
             dims = "".join('[{}]'.format(str(dim) if dim > 0 else '')
                 for dim in self.dimensions)
         else:
             dims = ''
 
+        if mods and dims:
+            # Pointer/reference to array: int (*)[3]
+            declarator = f"({_format_modifiers(mods)}){dims}"
+            if name.endswith(('*', '&')): # int *(*)[3]
+                parts[-1] += declarator
+            else:
+                parts.append(declarator)
+            return " ".join(parts)
+
+        if mods:
+            parts.append(_format_modifiers(mods))
+
         return " ".join(parts)+dims
+
+def _ordered_cv(cv: list[str] | tuple[str, ...]) -> list[str]:
+    """ Consecutive cv-qualifiers in the order llvm-dwarfdump prints them """
+    return [q for q in ('const', 'volatile') if q in cv]
+
+def _format_modifiers(mods: tuple[str, ...] | list[str]) -> str:
+    """ Formats a run of pointer/reference/cv modifiers the way llvm-dwarfdump
+        does: "*", "**", "*const", "*const volatile", "*const &", "*&&".
+    """
+    out = ''
+    cv: list[str] = []
+    def flush_cv() -> None:
+        nonlocal out
+        if cv:
+            out += ' '.join(_ordered_cv(cv))
+            cv.clear()
+    for mod in mods:
+        if mod in ('const', 'volatile'):
+            cv.append(mod)
+        else:
+            if cv:
+                flush_cv()
+                out += ' '
+            out += cpp_symbols[mod]
+    flush_cv()
+    return out
 
 def DIE_name(die: DIE) -> str:
     return bytes2str(die.attributes['DW_AT_name'].value)
