@@ -135,5 +135,13 @@ class TestParseExpr(unittest.TestCase):
             DWARFExprOp(op=0x5f, op_name='DW_OP_reg15', args=[], offset=0),
             DWARFExprOp(op=0xf0,  op_name='DW_OP_GNU_uninit', args=[], offset=1)])
 
+    def test_dwarf5_ops(self):
+        p = DWARFExprParser(self.structs32)
+        lst = p.parse_expr(b'\xa2\x05\xa9\x83\x01\xa7\x04\x03')
+        self.assertEqual(lst, [
+            DWARFExprOp(op=0xa2, op_name='DW_OP_constx', args=[5], offset=0),
+            DWARFExprOp(op=0xa9, op_name='DW_OP_reinterpret', args=[131], offset=2),
+            DWARFExprOp(op=0xa7, op_name='DW_OP_xderef_type', args=[4, 3], offset=5)])
+
 if __name__ == '__main__':
     unittest.main()
