@@ -605,7 +605,7 @@ class CFIEntry:
                 case DW_CFA.def_cfa_sf:
                     cur_line['cfa'] = CFARule(
                         reg=instr.args[0],
-                        offset=instr.args[1] * cie['code_alignment_factor'])
+                        offset=instr.args[1] * cie['data_alignment_factor'])
                 case DW_CFA.def_cfa_register:
                     cur_line['cfa'] = CFARule(
                         reg=instr.args[0],
