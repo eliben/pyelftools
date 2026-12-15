@@ -33,6 +33,19 @@ class TestCallFrame(unittest.TestCase):
         self.assertEqual(instr.opcode, op)
         self.assertEqual(instr.args, args)
 
+    def test_def_cfa_sf_uses_data_alignment_factor(self):
+        s = BytesIO(
+            b'\x0c\x00\x00\x00'        # length
+            b'\xff\xff\xff\xff'        # CIE_id
+            b'\x03\x00\x02\x78'        # version, augmentation, caf=2, daf=-8
+            b'\x10'                    # return address
+            b'\x12\x07\x02')           # def_cfa_sf r7, factored offset 2
+        structs = DWARFStructs(little_endian=True, dwarf_format=32, address_size=8)
+        cfi = CallFrameInfo(s, len(s.getbuffer()), 0, structs)
+        cie = cfi.get_entries()[0]
+        self.assertInstruction(cie.instructions[0], DW_CFA.def_cfa_sf, [7, 2])
+        self.assertEqual(cie.get_decoded().table[0]['cfa'].offset, -16)
+
     def test_spec_sample_d6(self):
         # D.6 sample in DWARFv3
         s = BytesIO(
