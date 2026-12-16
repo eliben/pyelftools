@@ -224,6 +224,7 @@ def _init_dispatch_table(structs: DWARFStructs) -> dict[int, Callable[[IO[bytes]
 
     add('DW_OP_addr', parse_op_addr())
     add('DW_OP_addrx', parse_arg_struct(structs.the_Dwarf_uleb128))
+    add('DW_OP_constx', parse_arg_struct(structs.the_Dwarf_uleb128))
     add('DW_OP_const1u', parse_arg_struct(structs.the_Dwarf_uint8))
     add('DW_OP_const1s', parse_arg_struct(structs.Dwarf_int8('')))
     add('DW_OP_const2u', parse_arg_struct(structs.the_Dwarf_uint16))
@@ -257,6 +258,7 @@ def _init_dispatch_table(structs: DWARFStructs) -> dict[int, Callable[[IO[bytes]
         add(f'DW_OP_breg{n}', parse_arg_struct(structs.the_Dwarf_sleb128))
 
     for opname in [ 'DW_OP_regx', 'DW_OP_piece', 'DW_OP_convert', 'DW_OP_GNU_convert',
+                    'DW_OP_reinterpret',
                     'DW_OP_GNU_addr_index', 'DW_OP_GNU_const_index', 'DW_OP_GNU_variable_value']:
         add(opname, parse_arg_struct(structs.the_Dwarf_uleb128))
 
@@ -279,6 +281,8 @@ def _init_dispatch_table(structs: DWARFStructs) -> dict[int, Callable[[IO[bytes]
                                               structs.the_Dwarf_uleb128))
     add('DW_OP_implicit_pointer', parse_arg_struct2(structs.the_Dwarf_offset,
                                                         structs.the_Dwarf_sleb128))
+    add('DW_OP_xderef_type', parse_arg_struct2(structs.the_Dwarf_uint8,
+                                               structs.the_Dwarf_uleb128))
     add('DW_OP_GNU_entry_value', parse_nestedexpr())
     add('DW_OP_GNU_const_type', parse_typedblob())
     add('DW_OP_GNU_regval_type', parse_arg_struct2(structs.the_Dwarf_uleb128,
