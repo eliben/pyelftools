@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 cpp_symbols = {
     "pointer": "*",
     "reference": "&",
+    "rvalue_reference": "&&",
     "const": "const",
     "volatile": "volatile"}
 
@@ -45,8 +46,8 @@ def parse_cpp_datatype(var_die: DIE) -> TypeDesc:
 
     mods: list[str] = []
     # Unlike readelf, dwarfdump doesn't chase typedefs
-    while type_die.tag in ('DW_TAG_const_type', 'DW_TAG_volatile_type', 'DW_TAG_pointer_type', 'DW_TAG_reference_type'):
-        modifier = _strip_type_tag(type_die) # const/volatile/reference/pointer
+    while type_die.tag in ('DW_TAG_const_type', 'DW_TAG_volatile_type', 'DW_TAG_pointer_type', 'DW_TAG_reference_type', 'DW_TAG_rvalue_reference_type'):
+        modifier = _strip_type_tag(type_die) # const/volatile/reference/rvalue_reference/pointer
         mods.insert(0, modifier)
         if 'DW_AT_type' not in type_die.attributes: # void* is encoded as a pointer to nothing
             t.name = t.tag = "void"
@@ -163,7 +164,7 @@ class TypeDesc:
             mods = mods[1:]
 
         # ref->const in the end, const goes in front
-        if mods[-2:] == ("reference", "const"):
+        if mods[-2:] in (("reference", "const"), ("rvalue_reference", "const")):
             parts.append("const")
             mods = mods[0:-1]
 
