@@ -667,10 +667,12 @@ class CFIEntry:
                     pc = cur_line['pc']
                     cur_line = line_stack.pop()
                     cur_line['pc'] = pc
-                case DW_CFA.nop | DW_CFA.AARCH64_negate_ra_state:
+                # GNU_args_size only records the outgoing argument size; it
+                # doesn't change the unwind rules
+                case DW_CFA.nop | DW_CFA.AARCH64_negate_ra_state | DW_CFA.GNU_args_size:
                     pass
                 case _:
-                    raise DWARFError(f"Unknown CFI opcode: {instr.opcode:#02x}")
+                    raise DWARFError(f"Unknown CFI opcode: {instr.opcode.value:#04x}")
 
         # The current line is appended to the table after all instructions
         # have ended, if there were instructions.
