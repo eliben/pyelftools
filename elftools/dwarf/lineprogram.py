@@ -274,6 +274,11 @@ class LineProgram:
                                            self.stream)
                     state.isa = operand
                     add_entry_old_state(opcode, [operand])
+                elif opcode <= len(self['standard_opcode_lengths']):
+                    # Unknown standard opcode: skip its ULEB128 operands, the
+                    # count of which is given in the header.
+                    for _ in range(self['standard_opcode_lengths'][opcode - 1]):
+                        struct_parse(self.structs.the_Dwarf_uleb128, self.stream)
                 else:
                     raise DWARFError(f"Invalid standard line program opcode: {opcode}")
             offset = self.stream.tell()

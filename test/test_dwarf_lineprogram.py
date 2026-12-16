@@ -43,6 +43,25 @@ class TestLineProgram(unittest.TestCase):
         for k, v in kwargs.items():
             self.assertEqual(getattr(state, k), v)
 
+    def test_unknown_standard_opcode(self):
+        # opcode_base 14 declares an extra standard opcode (13) with one
+        # ULEB128 operand, which a consumer must skip.
+        ds = DWARFStructs(little_endian=True, dwarf_format=32, address_size=4)
+        header = ds.Dwarf_lineprog_header.parse(
+            b'\x04\x10\x00\x00'    # initial length
+            b'\x03\x00'            # version
+            b'\x20\x00\x00\x00'    # header length
+            b'\x01\x01\x01\x0F'    # flags
+            b'\x0E'                # opcode_base
+            b'\x00\x01\x01\x01\x01\x00\x00\x00\x01\x00\x00\x01\x01' # standard_opcode_lengths
+            b'\x00'                # no dirs
+            b'\x00')               # no files
+        s = BytesIO(b'\x0d\x85\x01' b'\x01')  # opcode 13 with operand, copy
+        lp = LineProgram(header, s, ds, 0, len(s.getvalue()))
+        entries = lp.get_entries()
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0].command, DW_LNS.copy)
+
     def test_spec_sample_59(self):
         # Sample in figure 59 of DWARFv3
         s = BytesIO(
