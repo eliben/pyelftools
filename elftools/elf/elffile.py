@@ -120,7 +120,7 @@ class ELFFile:
             return ELFFile(stream, ELFFile.make_relative_loader(os.fsdecode(path)))
         except BaseException:
             stream.close()
-            raise
+            raise 
 
     @staticmethod
     def make_relative_loader(base_path: str) -> Callable[[str], IO[bytes]]:
