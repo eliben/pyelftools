@@ -196,6 +196,28 @@ class TestCallFrame(unittest.TestCase):
             self.assertEqual(oracle_decoded.table[0]['cfa'].offset,
                 decoded.table[0]['cfa'].offset)
 
+    def test_get_decoded_ignores_GNU_args_size(self):
+        s = BytesIO(
+            b'\x0c\x00\x00\x00'        # CIE length
+            b'\xff\xff\xff\xff'        # CIE_id
+            b'\x03\x00\x01\x7c'        # version, augmentation, caf, daf
+            b'\x08'                    # return address
+            b'\x0c\x07\x08'            # DW_CFA_def_cfa r7, 8
+
+            b'\x10\x00\x00\x00'        # FDE length
+            b'\x00\x00\x00\x00'        # CIE_pointer
+            b'\x00\x10\x00\x00'        # initial_location
+            b'\x20\x00\x00\x00'        # address range
+            b'\x41'                    # DW_CFA_advance_loc 1
+            b'\x2e\x10'                # DW_CFA_GNU_args_size 16
+            b'\x0e\x10'                # DW_CFA_def_cfa_offset 16
+            )
+        structs = DWARFStructs(little_endian=True, dwarf_format=32, address_size=4)
+        fde = CallFrameInfo(s, len(s.getbuffer()), 0, structs).get_entries()[1]
+        self.assertIsInstance(fde, FDE)
+        self.assertEqual(
+            [row['cfa'].offset for row in fde.get_decoded().table], [8, 16])
+
     def test_ehframe_fde_with_lsda_pointer(self):
         # CIE and FDE dumped from exceptions_0, offset 0xcc0
         # binary is at https://github.com/angr/binaries/blob/master/tests/x86_64/exceptions_0
