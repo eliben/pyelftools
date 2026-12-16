@@ -77,9 +77,8 @@ class TestIdentification(unittest.TestCase):
     def test_load_from_path_closes_stream_on_parse_error(self):
         stream = io.BytesIO(b'not an ELF file')
 
-        with patch('elftools.elf.elffile.open', return_value=stream, create=True):
-            with self.assertRaises(ELFError):
-                ELFFile.load_from_path('invalid.elf')
+        with patch('elftools.elf.elffile.open', return_value=stream, create=True), self.assertRaises(ELFError):
+            ELFFile.load_from_path('invalid.elf')
 
         self.assertTrue(stream.closed)
 
