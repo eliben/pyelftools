@@ -6,6 +6,7 @@
 #-------------------------------------------------------------------------------
 import io
 import os
+import struct
 import unittest
 from unittest.mock import patch
 
@@ -63,6 +64,20 @@ class TestSectionFilter(unittest.TestCase):
             self.assertEqual(len(list(elf.iter_sections('SHT_REL'))), 2)
             self.assertEqual(len(list(elf.iter_sections('SHT_ARM_EXIDX'))), 1)
             self.assertTrue(elf.has_ehabi_info())
+
+
+class TestSectionNames(unittest.TestCase):
+    def test_no_section_name_string_table(self):
+        # ELF64 relocatable with a null section, an empty PROGBITS section,
+        # and e_shstrndx == SHN_UNDEF.
+        ident = b'\x7fELF\x02\x01\x01'.ljust(16, b'\x00')
+        header = struct.pack('<16sHHIQQQIHHHHHH', ident, 1, 62, 1,
+                             0, 0, 64, 0, 64, 0, 0, 64, 2, 0)
+        progbits = struct.pack('<IIQQQQIIQQ', 0, 1, 0, 0, 192, 0, 0, 0, 1, 0)
+        elf = ELFFile(io.BytesIO(header + bytes(64) + progbits))
+
+        self.assertEqual([(s['sh_type'], s.name) for s in elf.iter_sections()],
+                         [('SHT_NULL', ''), ('SHT_PROGBITS', '')])
 
 
 class TestIdentification(unittest.TestCase):

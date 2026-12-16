@@ -744,8 +744,10 @@ class ELFFile:
         """ Given a section header, find this section's name in the file's
             string table
         """
-        name_offset = section_header['sh_name']
-        return self._section_header_stringtable.get_string(name_offset)
+        stringtable = self._section_header_stringtable
+        if stringtable is None:
+            return ''
+        return stringtable.get_string(section_header['sh_name'])
 
     def _make_section(self, section_header: Container) -> Section:
         """ Create a section object of the appropriate type
@@ -890,11 +892,13 @@ class ELFFile:
             stream_pos=self._segment_offset(n))
 
     @cached_property
-    def _section_header_stringtable(self) -> StringTableSection:
+    def _section_header_stringtable(self) -> StringTableSection | None:
         """ Get the string table section corresponding to the section header
             table.
         """
         stringtable_section_num = self.get_shstrndx()
+        if stringtable_section_num == SHN_INDICES.SHN_UNDEF:
+            return None
 
         try:
             stringtable_section_header = self._get_section_header(stringtable_section_num)
