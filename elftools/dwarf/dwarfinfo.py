@@ -209,12 +209,18 @@ class DWARFInfo:
                 multiple Compile Units in a linked object can reference
                 the same DIE in the overall DWARF structure.
             In DWARF v4 type units are identified by their appearance in the
-            .debug_types section.
+            .debug_types section. In DWARF v5 they are units of type
+            DW_UT_type in the .debug_info section.
         """
         tu = self._type_units_by_sig.get(sig8)
-        if tu is None:
-            raise KeyError(f"Signature {sig8:016x} not found in .debug_types")
-        return tu._get_cached_DIE(tu.tu_offset + tu['type_offset'])
+        if tu is not None:
+            return tu._get_cached_DIE(tu.tu_offset + tu['type_offset'])
+
+        # In DWARF 5, type units are in .debug_info
+        cu = self._dwarf5_type_units_by_sig.get(sig8)
+        if cu is None:
+            raise KeyError(f"Signature {sig8:016x} not found")
+        return cu.get_DIE_from_refaddr(cu.cu_offset + cu['type_offset'])
 
     def get_CU_containing(self, refaddr: int) -> CompileUnit:
         """ Find the CU that includes the given reference address in the
@@ -541,6 +547,16 @@ class DWARFInfo:
             units[tu['signature']] = tu
 
         return units
+
+    @cached_property
+    def _dwarf5_type_units_by_sig(self) -> dict[int, CompileUnit]:
+        """ Map signatures to the DWARF 5 type units (DW_UT_type) found in
+            .debug_info.
+
+            See .get_DIE_by_sig8().
+        """
+        return {cu['type_signature']: cu for cu in self.iter_CUs()
+                if cu['version'] >= 5 and cu['unit_type'] == 'DW_UT_type'}
 
     def _cached_CU_at_offset(self, offset: int) -> CompileUnit:
         """ Return the CU with unit header at the given offset into the
