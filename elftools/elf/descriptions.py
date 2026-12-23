@@ -14,7 +14,6 @@ from .constants import P_FLAGS, RH_FLAGS, SH_FLAGS, SUNW_SYMINFO_FLAGS, VER_FLAG
 from .dynamic import DynamicSection
 from .enums import (
     ENUM_ATTR_TAG_ARM,
-    ENUM_ATTR_TAG_RISCV,
     ENUM_D_TAG,
     ENUM_DT_FLAGS,
     ENUM_DT_FLAGS_1,
@@ -289,11 +288,14 @@ def describe_attr_tag_arm(tag: str, val: Any, extra: str | None) -> str:
         return s + d_entry[val]
 
 def describe_attr_tag_riscv(tag: str, val: Any, extra: str) -> str:
-    idx = ENUM_ATTR_TAG_RISCV[tag] - 1
-    d_entry = _DESCR_ATTR_VAL_RISCV[idx]
+    d_entry = _DESCR_ATTR_VAL_RISCV.get(tag)
 
     if d_entry is None:
         s = _DESCR_ATTR_TAG_RISCV[tag]
+        if tag == 'TAG_STACK_ALIGN':
+            return s + f'{val}-bytes'
+        if isinstance(val, int):
+            return s + str(val)
         s += f'"{val}"' if val else ''
         return s
 
@@ -1067,7 +1069,7 @@ _DESCR_ATTR_TAG_RISCV = {
     "TAG_SYMBOL": 'Symbol Attributes:',
     "TAG_STACK_ALIGN": 'Tag_RISCV_stack_align: ',
     "TAG_ARCH": 'Tag_RISCV_arch: ',
-    "TAG_UNALIGNED": 'Tag_RISCV_unaligned_access: ',
+    "TAG_UNALIGNED_ACCESS": 'Tag_RISCV_unaligned_access: ',
     "TAG_PRIV_SPEC": 'Tag_RISCV_priv_spec: ',
     "TAG_PRIV_SPEC_MINOR": 'Tag_RISCV_priv_spec_minor: ',
     "TAG_PRIV_SPEC_REVISION": 'Tag_RISCV_priv_spec_revision: ',
@@ -1075,32 +1077,21 @@ _DESCR_ATTR_TAG_RISCV = {
     "TAG_X3_REG_USAGE": 'Tag_RISCV_x3_reg_usage: ',
 }
 
-_DESCR_ATTR_VAL_RISCV: Final = (
-    None, #1
-    None, #2
-    None, #3
-    { #4 TAG_RISCV_stack_align
-        4: '4-bytes',
-        16: '16-bytes',
-    },
-    None, #5 TAG_RISCV_arch
-    { #6 TAG_RISCV_unaligned_access
+_DESCR_ATTR_VAL_RISCV: Final = {
+    "TAG_UNALIGNED_ACCESS": {
         0: 'Not Allowed',
         1: 'Allowed',
     },
-    None, #8 TAG_RISCV_priv_spec
-    None, #10 TAG_RISCV_priv_spec_minor
-    None, #12 TAG_RISCV_priv_spec_revision
-    { #14 TAG_RISCV_atomic_abi
+    "TAG_ATOMIC_ABI": {
         0: 'UNKNOWN: This object uses unknown atomic ABI.',
         1: 'A6C: This object uses the A6 classical atomic ABI.',
         2: 'A6S: This object uses the strengthened A6 ABI.',
         3: 'A7: This object uses the A7 atomic ABI.'
     },
-    { #16 TAG_RISCV_x3_reg_usage
+    "TAG_X3_REG_USAGE": {
         0: 'This object uses x3 as a fixed register with unknown purpose.',
         1: 'This object uses x3 as the global pointer, for relaxation purposes.',
         2: 'This object uses x3 as the shadow stack pointer.',
         3: 'This object uses X3 as a temporary register.',
     },
-)
+}

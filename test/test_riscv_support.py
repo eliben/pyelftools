@@ -7,7 +7,7 @@
 import os
 import unittest
 
-from elftools.elf.descriptions import describe_note
+from elftools.elf.descriptions import describe_attr_tag_riscv, describe_note
 from elftools.elf.elffile import ELFFile
 
 
@@ -71,6 +71,37 @@ class TestRISCVSupport(unittest.TestCase):
 
             for i in subsubsec.iter_attributes('TAG_PRIV_SPEC_MINOR'):
                 self.assertEqual(i.value, 11)
+
+    def test_describe_attributes(self):
+        # Values and meanings from the RISC-V ELF psABI, integers printed as
+        # GNU readelf prints them.
+        cases = (
+            ('TAG_UNALIGNED_ACCESS', 'unaligned_access', ('Not Allowed', 'Allowed')),
+            ('TAG_PRIV_SPEC', 'priv_spec', ('0', '1')),
+            ('TAG_PRIV_SPEC_MINOR', 'priv_spec_minor', ('0', '1')),
+            ('TAG_PRIV_SPEC_REVISION', 'priv_spec_revision', ('0', '1')),
+            ('TAG_ATOMIC_ABI', 'atomic_abi', (
+                'UNKNOWN: This object uses unknown atomic ABI.',
+                'A6C: This object uses the A6 classical atomic ABI.',
+                'A6S: This object uses the strengthened A6 ABI.',
+                'A7: This object uses the A7 atomic ABI.')),
+            ('TAG_X3_REG_USAGE', 'x3_reg_usage', (
+                'This object uses x3 as a fixed register with unknown purpose.',
+                'This object uses x3 as the global pointer, for relaxation purposes.',
+                'This object uses x3 as the shadow stack pointer.',
+                'This object uses X3 as a temporary register.')),
+        )
+        for tag, name, texts in cases:
+            for val, text in enumerate(texts):
+                with self.subTest(tag=tag, val=val):
+                    self.assertEqual(describe_attr_tag_riscv(tag, val, None),
+                                     f'Tag_RISCV_{name}: {text}')
+        self.assertEqual(describe_attr_tag_riscv('TAG_PRIV_SPEC_MINOR', 11, None),
+                         'Tag_RISCV_priv_spec_minor: 11')
+        for val in (4, 8, 16):
+            with self.subTest(tag='TAG_STACK_ALIGN', val=val):
+                self.assertEqual(describe_attr_tag_riscv('TAG_STACK_ALIGN', val, None),
+                                 f'Tag_RISCV_stack_align: {val}-bytes')
 
     def test_cfi_compiler_objects(self):
         root = os.path.join('test', 'testfiles_for_unittests', 'riscv_cfi')
