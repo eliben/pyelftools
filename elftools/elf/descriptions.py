@@ -21,6 +21,7 @@ from .enums import (
     ENUM_E_VERSION,
     ENUM_P_TYPE_BASE,
     ENUM_RELOC_TYPE_AARCH64,
+    ENUM_RELOC_TYPE_AARCH64_P32,
     ENUM_RELOC_TYPE_ARM,
     ENUM_RELOC_TYPE_LOONGARCH,
     ENUM_RELOC_TYPE_MIPS,
@@ -180,6 +181,8 @@ def describe_reloc_type(x: int, elffile: ELFFile) -> str:
     elif arch == 'ARM':
         return _DESCR_RELOC_TYPE_ARM.get(x, _unknown)
     elif arch == 'AArch64':
+        if elffile.elfclass == 32:
+            return _DESCR_RELOC_TYPE_AARCH64_P32.get(x, _unknown)
         return _DESCR_RELOC_TYPE_AARCH64.get(x, _unknown)
     elif arch == '64-bit PowerPC':
         return _DESCR_RELOC_TYPE_PPC64.get(x, _unknown)
@@ -746,6 +749,7 @@ _DESCR_RELOC_TYPE_i386 = _reverse_dict(ENUM_RELOC_TYPE_i386)
 _DESCR_RELOC_TYPE_x64 = _reverse_dict(ENUM_RELOC_TYPE_x64)
 _DESCR_RELOC_TYPE_ARM = _reverse_dict(ENUM_RELOC_TYPE_ARM)
 _DESCR_RELOC_TYPE_AARCH64 = _reverse_dict(ENUM_RELOC_TYPE_AARCH64)
+_DESCR_RELOC_TYPE_AARCH64_P32 = _reverse_dict(ENUM_RELOC_TYPE_AARCH64_P32)
 _DESCR_RELOC_TYPE_PPC64 = _reverse_dict(ENUM_RELOC_TYPE_PPC64)
 _DESCR_RELOC_TYPE_PPC = _reverse_dict(ENUM_RELOC_TYPE_PPC)
 _DESCR_RELOC_TYPE_S390X = _reverse_dict(ENUM_RELOC_TYPE_S390X)

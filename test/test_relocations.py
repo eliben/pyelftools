@@ -17,6 +17,7 @@ class TestRelocation(unittest.TestCase):
     def _make_handler(self, arch):
         elf = Mock(spec=ELFFile)
         elf.get_machine_arch.return_value = arch
+        elf.elfclass = 64
         elf.structs = ELFStructs(little_endian=True, elfclass=64)
         elf.structs.create_basic_structs()
         symtab = Mock(spec=SymbolTableSection)
