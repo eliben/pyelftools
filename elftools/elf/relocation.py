@@ -17,6 +17,7 @@ from ..common.utils import elf_assert, struct_parse
 from ..construct import Container
 from .enums import (
     ENUM_RELOC_TYPE_AARCH64,
+    ENUM_RELOC_TYPE_AARCH64_P32,
     ENUM_RELOC_TYPE_ARM,
     ENUM_RELOC_TYPE_BPF,
     ENUM_RELOC_TYPE_LOONGARCH,
@@ -379,7 +380,10 @@ class RelocationHandler:
                     f'Unexpected RELA relocation for ARM: {reloc}')
             recipe = self._RELOCATION_RECIPES_ARM.get(reloc_type, None)
         elif arch == 'AArch64':
-            recipe = self._RELOCATION_RECIPES_AARCH64.get(reloc_type, None)
+            if self.elffile.elfclass == 32:
+                recipe = self._RELOCATION_RECIPES_AARCH64_P32.get(reloc_type, None)
+            else:
+                recipe = self._RELOCATION_RECIPES_AARCH64.get(reloc_type, None)
         elif arch == '64-bit PowerPC':
             recipe = self._RELOCATION_RECIPES_PPC64.get(reloc_type, None)
         elif arch == 'IBM S/390':
@@ -519,6 +523,14 @@ class RelocationHandler:
         ENUM_RELOC_TYPE_AARCH64['R_AARCH64_ABS32']: _RELOCATION_RECIPE_TYPE(
             bytesize=4, has_addend=True, calc_func=_reloc_calc_sym_plus_addend),
         ENUM_RELOC_TYPE_AARCH64['R_AARCH64_PREL32']: _RELOCATION_RECIPE_TYPE(
+            bytesize=4, has_addend=True,
+            calc_func=_reloc_calc_sym_plus_addend_pcrel),
+    }
+
+    _RELOCATION_RECIPES_AARCH64_P32: Mapping[int, _RELOCATION_RECIPE_TYPE] = {
+        ENUM_RELOC_TYPE_AARCH64_P32['R_AARCH64_P32_ABS32']: _RELOCATION_RECIPE_TYPE(
+            bytesize=4, has_addend=True, calc_func=_reloc_calc_sym_plus_addend),
+        ENUM_RELOC_TYPE_AARCH64_P32['R_AARCH64_P32_PREL32']: _RELOCATION_RECIPE_TYPE(
             bytesize=4, has_addend=True,
             calc_func=_reloc_calc_sym_plus_addend_pcrel),
     }
