@@ -6,13 +6,18 @@
 # -------------------------------------------------------------------------------
 
 import os
+import struct
 import unittest
+from io import BytesIO
+from types import SimpleNamespace
 
 from elftools.ehabi.ehabiinfo import (
     CannotUnwindEHABIEntry,
     CorruptEHABIEntry,
     EHABIEntry,
+    EHABIInfo,
     GenericEHABIEntry,
+    arm_expand_prel31,
 )
 from elftools.elf.elffile import ELFFile
 
@@ -88,6 +93,28 @@ class TestEHABIELF(unittest.TestCase):
 
             for i in range(info.num_entry()):
                 self.assertNotIsInstance(info.get_entry(i), CorruptEHABIEntry)
+
+    def test_function_more_than_64mb_away(self):
+        # A cantunwind entry whose function starts 0x4ff0000 bytes after it.
+        class IndexSection(SimpleNamespace):
+            def __getitem__(self, name):
+                return getattr(self, name)
+
+        data = struct.pack('<II', 0x4ff0000, 1)
+        section = IndexSection(name='.ARM.exidx', sh_offset=0,
+                               sh_size=len(data), stream=BytesIO(data))
+        entry = EHABIInfo(section, little_endian=True).get_entry(0)
+        self.assertIsInstance(entry, CannotUnwindEHABIEntry)
+        self.assertEqual(entry.function_offset, 0x4ff0000)
+
+    def test_expand_prel31(self):
+        place = 0x50000000
+        for offset in (0, 0x10, 0x3fffffc, 0x4000000, 0x3ffffffc,
+                       -0x10, -0x4000000, -0x4000004, -0x40000000):
+            with self.subTest(offset=offset):
+                self.assertEqual(
+                    arm_expand_prel31(offset & 0x7fffffff, place),
+                    place + offset)
 
 
 if __name__ == '__main__':
