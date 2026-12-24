@@ -8,13 +8,15 @@
 #-------------------------------------------------------------------------------
 from __future__ import annotations
 
+import struct
 from functools import cached_property
 from typing import IO, TYPE_CHECKING, Any, NamedTuple, Protocol
 
 from ..common.construct_utils import ULEB128
-from ..common.exceptions import ELFRelocationError
-from ..common.utils import elf_assert, struct_parse
+from ..common.exceptions import ELFError, ELFRelocationError
+from ..common.utils import elf_assert, stream_read, struct_parse
 from ..construct import Container
+from ..construct.core import Struct
 from .enums import (
     ENUM_RELOC_TYPE_AARCH64,
     ENUM_RELOC_TYPE_ARM,
@@ -33,6 +35,108 @@ if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
 
     from .elffile import ELFFile
+
+
+# Layout signatures of the standard relocation entry structs built by
+# ELFStructs._create_rel(): (class name, field name, packed format or None).
+# Anything else (a replaced or wrapped struct) keeps the construct parser.
+_STD_REL32 = (
+    ('FormatField', 'r_offset', '<L'), ('FormatField', 'r_info', '<L'),
+    ('Value', 'r_info_sym', None), ('Value', 'r_info_type', None))
+_STD_REL64 = (
+    ('FormatField', 'r_offset', '<Q'), ('FormatField', 'r_info', '<Q'),
+    ('Value', 'r_info_sym', None), ('Value', 'r_info_type', None))
+_STD_REL64_MIPS = (
+    ('FormatField', 'r_offset', '<Q'), ('FormatField', 'r_sym', '<L'),
+    ('FormatField', 'r_ssym', '<B'), ('FormatField', 'r_type3', '<B'),
+    ('FormatField', 'r_type2', '<B'), ('FormatField', 'r_type', '<B'),
+    ('Value', 'r_info_sym', None), ('Value', 'r_info_ssym', None),
+    ('Value', 'r_info_type', None), ('Value', 'r_info_type2', None),
+    ('Value', 'r_info_type3', None), ('Value', 'r_info', None))
+_STD_ADDEND32 = (('FormatField', 'r_addend', '<l'),)
+_STD_ADDEND64 = (('FormatField', 'r_addend', '<q'),)
+
+
+def _entry_signature(entry_struct: Any) -> tuple[tuple[str, str | None, str | None], ...] | None:
+    """ Describe a construct Struct as a layout signature comparable with the
+        _STD_* tuples (formats normalized to little-endian), or None if it is
+        not a plain Struct.
+    """
+    if type(entry_struct) is not Struct:
+        return None
+    sig = []
+    for field in entry_struct.subcons:
+        packer = getattr(field, 'packer', None)
+        fmt = None if packer is None else packer.format.replace('>', '<')
+        sig.append((type(field).__name__, field.name, fmt))
+    return tuple(sig)
+
+
+def _new_container(fields: dict[str, int]) -> Container:
+    """ Build a Container holding exactly the given fields, in insertion order.
+
+        Container.__init__(**fields) builds the same object, but going through
+        __new__ and assigning __dict__ directly avoids the keyword-argument
+        call overhead, which matters for every relocation entry.
+    """
+    container = Container.__new__(Container)
+    container.__dict__ = fields
+    return container
+
+
+def _build_rel32(f: tuple[int, ...]) -> Container:
+    off, info = f
+    return _new_container({'r_offset': off, 'r_info': info,
+                           'r_info_sym': info >> 8,
+                           'r_info_type': info & 0xFF})
+
+
+def _build_rela32(f: tuple[int, ...]) -> Container:
+    off, info, addend = f
+    return _new_container({'r_offset': off, 'r_info': info,
+                           'r_info_sym': info >> 8,
+                           'r_info_type': info & 0xFF,
+                           'r_addend': addend})
+
+
+def _build_rel64(f: tuple[int, ...]) -> Container:
+    off, info = f
+    return _new_container({'r_offset': off, 'r_info': info,
+                           'r_info_sym': info >> 32,
+                           'r_info_type': info & 0xFFFFFFFF})
+
+
+def _build_rela64(f: tuple[int, ...]) -> Container:
+    off, info, addend = f
+    return _new_container({'r_offset': off, 'r_info': info,
+                           'r_info_sym': info >> 32,
+                           'r_info_type': info & 0xFFFFFFFF,
+                           'r_addend': addend})
+
+
+def _build_rel64_mips(f: tuple[int, ...]) -> Container:
+    off, r_sym, r_ssym, r_type3, r_type2, r_type = f
+    return _new_container({
+        'r_offset': off, 'r_sym': r_sym, 'r_ssym': r_ssym,
+        'r_type3': r_type3, 'r_type2': r_type2, 'r_type': r_type,
+        'r_info_sym': r_sym, 'r_info_ssym': r_ssym,
+        'r_info_type': r_type, 'r_info_type2': r_type2,
+        'r_info_type3': r_type3,
+        'r_info': ((r_sym << 32) | (r_ssym << 24) | (r_type3 << 16)
+                   | (r_type2 << 8) | r_type)})
+
+
+def _build_rela64_mips(f: tuple[int, ...]) -> Container:
+    off, r_sym, r_ssym, r_type3, r_type2, r_type, addend = f
+    return _new_container({
+        'r_offset': off, 'r_sym': r_sym, 'r_ssym': r_ssym,
+        'r_type3': r_type3, 'r_type2': r_type2, 'r_type': r_type,
+        'r_info_sym': r_sym, 'r_info_ssym': r_ssym,
+        'r_info_type': r_type, 'r_info_type2': r_type2,
+        'r_info_type3': r_type3,
+        'r_info': ((r_sym << 32) | (r_ssym << 24) | (r_type3 << 16)
+                   | (r_type2 << 8) | r_type),
+        'r_addend': addend})
 
 
 class Relocation:
@@ -66,6 +170,16 @@ class Relocation:
 
 class RelocationTable:
     """ Shared functionality between relocation sections and relocation tables
+
+        On first relocation access, the complete relocation table is read into
+        memory. These raw bytes are retained for this table object's lifetime
+        and are not refreshed from the stream. Memory use and initial read cost
+        are proportional to the table size, even when only one relocation is
+        requested. This trades memory and first-lookup latency for faster
+        iteration and repeated lookups. Decoded Relocation objects are created
+        on demand and are not cached. Tables whose entries don't use a standard
+        layout, or that can't be read as a whole, are parsed entry by entry
+        from the stream instead.
     """
 
     def __init__(
@@ -99,9 +213,69 @@ class RelocationTable:
         """
         return self._size // self.entry_size
 
+    @cached_property
+    def _reloc_decoder(self) -> tuple[struct.Struct, Any] | None:
+        """ (struct.Struct, builder) decoding one entry into the same Container
+            as entry_struct, or None if entry_struct is not a standard layout.
+        """
+        entry_struct = self.entry_struct
+        sig = _entry_signature(entry_struct)
+        if sig is None:
+            return None
+        st = self._elfstructs
+        e = '<' if st.little_endian else '>'
+        addend = _STD_ADDEND32 if st.elfclass == 32 else _STD_ADDEND64
+        if sig == _STD_REL32 + (addend if self._is_rela else ()):
+            fmt, build = ('IIi', _build_rela32) if self._is_rela else ('II', _build_rel32)
+        elif sig == _STD_REL64 + (addend if self._is_rela else ()):
+            fmt, build = ('QQq', _build_rela64) if self._is_rela else ('QQ', _build_rel64)
+        elif sig == _STD_REL64_MIPS + (addend if self._is_rela else ()):
+            fmt, build = ('QIBBBBq', _build_rela64_mips) if self._is_rela else ('QIBBBB', _build_rel64_mips)
+        else:
+            return None
+        decoder = struct.Struct(e + fmt)
+        if decoder.size != self.entry_size:
+            return None
+        return decoder, build
+
+    @cached_property
+    def _reloc_data(self) -> bytes | None:
+        """ Raw bytes of the relocation table, read on first use, or None if
+            the table can't be read as a whole (per-entry parsing then reports
+            the original errors).
+        """
+        try:
+            return stream_read(self._stream, self._offset, self._size)
+        except (ELFError, OSError, ValueError):
+            return None
+
+    def _decode_relocation(self, n: int) -> Relocation | None:
+        """ Decode entry #n from the cached table bytes, or return None if the
+            entry lies outside the table or the fast path doesn't apply.
+        """
+        if type(n) is not int or n < 0:
+            return None
+        dec = self._reloc_decoder
+        if dec is None:
+            return None
+        fmt, build = dec
+        offset = n * self.entry_size
+        if offset + fmt.size > self._size:
+            return None
+        data = self._reloc_data
+        if data is None:
+            return None
+        return Relocation(build(fmt.unpack_from(data, offset)), self._elffile)
+
     def get_relocation(self, n: int) -> Relocation:
         """ Get the relocation at index #n from the section (Relocation object)
+
+            The first lookup loads the table bytes described in the class
+            docstring; subsequent lookups decode only the requested entry.
         """
+        reloc = self._decode_relocation(n)
+        if reloc is not None:
+            return reloc
         entry_offset = self._offset + n * self.entry_size
         entry = struct_parse(
             self.entry_struct,
@@ -112,7 +286,56 @@ class RelocationTable:
     def iter_relocations(self) -> Iterator[Relocation]:
         """ Yield all the relocations in the section
         """
-        for i in range(self.num_relocations()):
+        n = self.num_relocations()
+        dec = self._reloc_decoder if n > 0 else None
+        if dec is not None and n * self.entry_size <= self._size:
+            fmt, build = dec
+            if self.entry_size == fmt.size:
+                data = self._reloc_data
+                if data is not None:
+                    elffile = self._elffile
+                    size = n * fmt.size
+                    # Decode straight from the table bytes; skip the slice
+                    # when the table has no trailing partial entry.
+                    buf = data if len(data) == size else memoryview(data)[:size]
+                    if build is _build_rela64:
+                        # Specialized loops for the common layouts, building
+                        # each Container inline to avoid a call per entry.
+                        new_container = _new_container
+                        for off, info, addend in fmt.iter_unpack(buf):
+                            yield Relocation(new_container({
+                                'r_offset': off, 'r_info': info,
+                                'r_info_sym': info >> 32,
+                                'r_info_type': info & 0xFFFFFFFF,
+                                'r_addend': addend}), elffile)
+                    elif build is _build_rel64:
+                        new_container = _new_container
+                        for off, info in fmt.iter_unpack(buf):
+                            yield Relocation(new_container({
+                                'r_offset': off, 'r_info': info,
+                                'r_info_sym': info >> 32,
+                                'r_info_type': info & 0xFFFFFFFF}), elffile)
+                    elif build is _build_rela32:
+                        new_container = _new_container
+                        for off, info, addend in fmt.iter_unpack(buf):
+                            yield Relocation(new_container({
+                                'r_offset': off, 'r_info': info,
+                                'r_info_sym': info >> 8,
+                                'r_info_type': info & 0xFF,
+                                'r_addend': addend}), elffile)
+                    elif build is _build_rel32:
+                        new_container = _new_container
+                        for off, info in fmt.iter_unpack(buf):
+                            yield Relocation(new_container({
+                                'r_offset': off, 'r_info': info,
+                                'r_info_sym': info >> 8,
+                                'r_info_type': info & 0xFF}), elffile)
+                    else:
+                        # ELF64 MIPS layouts
+                        for fields in fmt.iter_unpack(buf):
+                            yield Relocation(build(fields), elffile)
+                    return
+        for i in range(n):
             yield self.get_relocation(i)
 
 
@@ -208,6 +431,9 @@ class RelrRelocationTable:
 
     def get_relocation(self, n: int) -> Relocation:
         """ Get the relocation at index #n from the section (Relocation object)
+
+            The first lookup loads the table bytes described in the class
+            docstring; subsequent lookups decode only the requested entry.
         """
         return self._cached_relocations[n]
 
