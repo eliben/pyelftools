@@ -154,7 +154,8 @@ class EHABIBytecodeDecoder:
         self._index += 1   # skip constant byte
         uleb_buffer = [self._bytecode_array[self._index]]
         self._index += 1
-        while self._bytecode_array[self._index] & 0x80 == 0:
+        # A set high bit means that another ULEB128 byte follows.
+        while uleb_buffer[-1] & 0x80:
             uleb_buffer.append(self._bytecode_array[self._index])
             self._index += 1
         value = 0

@@ -90,6 +90,24 @@ class TestEHABIDecoder(unittest.TestCase):
         self.assertEqual(mnemonic_array[25].mnemonic, "vsp = vsp - 4")
         self.assertEqual(mnemonic_array[26].mnemonic, "vsp = vsp + 4")
 
+    def test_vsp_uleb128_length(self):
+        for bytecode, expected in (
+            # Single-byte operand, then an opcode with the high bit clear
+            ([0xb2, 0x04, 0x01, 0xb0],
+             ["vsp = vsp + 532", "vsp = vsp + 8", "finish"]),
+            # Two-byte operand
+            ([0xb2, 0x80, 0x04, 0xb0],
+             ["vsp = vsp + 2564", "finish"]),
+            # Three-byte operand, as emitted for a 128 KiB stack frame
+            ([0xb2, 0xff, 0xfe, 0x01, 0xa8, 0xb0],
+             ["vsp = vsp + 131072", "pop {r4, lr}", "finish"]),
+            # The operand ends the bytecode
+            ([0xb2, 0x04], ["vsp = vsp + 532"]),
+        ):
+            with self.subTest(bytecode=bytecode):
+                items = EHABIBytecodeDecoder(bytecode).mnemonic_array
+                self.assertEqual([item.mnemonic for item in items], expected)
+
 
 if __name__ == '__main__':
     unittest.main()
