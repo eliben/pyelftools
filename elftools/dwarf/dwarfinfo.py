@@ -22,6 +22,7 @@ from .compileunit import CompileUnit
 from .dwarf_util import _get_base_offset
 from .lineprogram import LineProgram
 from .locationlists import LocationLists, LocationListsPair
+from .macro import MacinfoUnit, MacroUnit
 from .namelut import NameLUT
 from .ranges import RangeLists, RangeListsPair
 from .structs import DWARFStructs
@@ -100,6 +101,8 @@ class DWARFInfo:
         debug_sup_sec: DebugSectionDescriptor | None,
         gnu_debugaltlink_sec: DebugSectionDescriptor | None,
         debug_types_sec: DebugSectionDescriptor | None,
+        debug_macro_sec: DebugSectionDescriptor | None = None,
+        debug_macinfo_sec: DebugSectionDescriptor | None = None,
     ) -> None:
         """ config:
                 A DwarfConfig object
@@ -129,6 +132,8 @@ class DWARFInfo:
         self.debug_sup_sec = debug_sup_sec
         self.gnu_debugaltlink_sec = gnu_debugaltlink_sec
         self.debug_types_sec = debug_types_sec
+        self.debug_macro_sec = debug_macro_sec
+        self.debug_macinfo_sec = debug_macinfo_sec
 
         # Sets the supplementary_dwarfinfo to None. Client code can set this
         # to something else, typically a DWARFInfo file read from an ELFFile
@@ -471,7 +476,62 @@ class DWARFInfo:
         cu_addr_base = _get_base_offset(cu, 'DW_AT_addr_base')
         return struct_parse(cu.structs.the_Dwarf_target_addr, self.debug_addr_sec.stream, cu_addr_base + addr_index*cu.header.address_size)
 
+    def get_macro_unit(self, offset: int) -> MacroUnit:
+        """ Return the unit at the given offset in the .debug_macro section,
+            for example the target of a DW_MACRO_import entry.
+        """
+        return MacroUnit(self, offset)
+
+    def iter_macro_units(self) -> Iterator[MacroUnit]:
+        """ Yield all the units of the .debug_macro section, in section order.
+        """
+        if self.debug_macro_sec is None:
+            return
+        offset = 0
+        while offset < self.debug_macro_sec.size:
+            unit = MacroUnit(self, offset)
+            yield unit
+            # The header has no length: read the entries to find the next unit
+            for _ in unit.iter_entries():
+                pass
+            offset = unit.stream.tell()
+
+    def iter_macinfo_units(self) -> Iterator[MacinfoUnit]:
+        """ Yield all the lists of the .debug_macinfo section, in section order.
+        """
+        if self.debug_macinfo_sec is None:
+            return
+        offset = 0
+        while offset < self.debug_macinfo_sec.size:
+            unit = MacinfoUnit(self, offset)
+            yield unit
+            for _ in unit.iter_entries():
+                pass
+            offset = unit.stream.tell()
+
+    def macros_for_CU(self, CU: CompileUnit) -> MacroUnit | MacinfoUnit | None:
+        """ Return the macro information that the CU refers to, or None.
+        """
+        attributes = CU.get_top_DIE().attributes
+        for name in ('DW_AT_macros', 'DW_AT_GNU_macros'):
+            if name in attributes and self.debug_macro_sec is not None:
+                return MacroUnit(self, attributes[name].value, CU)
+        if 'DW_AT_macro_info' in attributes and self.debug_macinfo_sec is not None:
+            return MacinfoUnit(self, attributes['DW_AT_macro_info'].value)
+        return None
+
     #------ PRIVATE ------#
+
+    @cached_property
+    def _CUs_by_macro_offset(self) -> dict[int, CompileUnit]:
+        """ .debug_macro offset to the CU that refers to it with DW_AT_macros.
+        """
+        cus = {}
+        for cu in self.iter_CUs():
+            attribute = cu.get_top_DIE().attributes.get('DW_AT_macros')
+            if attribute is not None:
+                cus[attribute.value] = cu
+        return cus
 
     def _parse_CUs_iter(self, offset: int = 0) -> Iterator[CompileUnit]:
         """ Iterate CU objects in order of appearance in the debug_info section.

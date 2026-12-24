@@ -89,7 +89,7 @@ def run_test_on_file(filename, verbose=False, opt=None):
             '--debug-dump=frames', '--debug-dump=frames-interp',
             '--debug-dump=aranges', '--debug-dump=pubtypes',
             '--debug-dump=pubnames', '--debug-dump=loc',
-            '--debug-dump=Ranges', '--arch-specific',
+            '--debug-dump=Ranges', '--debug-dump=macro', '--arch-specific',
             ]
     else:
         options = [opt]

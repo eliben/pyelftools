@@ -197,6 +197,34 @@ class DW_LNCT(_IntEnum):
     hi_user = 0x3fff
 
 
+class DW_MACINFO(_IntEnum):
+    """Opcodes of the .debug_macinfo section."""
+    define = 0x01
+    undef = 0x02
+    start_file = 0x03
+    end_file = 0x04
+    vendor_ext = 0xff
+
+
+class DW_MACRO(_IntEnum):
+    """
+    Opcodes of the .debug_macro section. The DW_MACRO_GNU_* opcodes of the
+    GNU extension of DWARF 4 have the same values.
+    """
+    define = 0x01
+    undef = 0x02
+    start_file = 0x03
+    end_file = 0x04
+    define_strp = 0x05
+    undef_strp = 0x06
+    import_ = 0x07  # "import" is a Python keyword
+    define_sup = 0x08
+    undef_sup = 0x09
+    import_sup = 0x0a
+    define_strx = 0x0b
+    undef_strx = 0x0c
+
+
 class DW_CFA(_IntEnum):
     """
     Call frame instructions.

@@ -973,6 +973,15 @@ class ReadElf:
             self._dump_debug_locations()
         elif dump_what == 'Ranges':
             self._dump_debug_ranges()
+        elif dump_what == 'macro':
+            macro = self._dwarfinfo.debug_macro_sec
+            macinfo = self._dwarfinfo.debug_macinfo_sec
+            dumps = [self._dump_debug_macro, self._dump_debug_macinfo]
+            # GNU readelf follows the order of the sections in the file
+            if macro and macinfo and macinfo.global_offset < macro.global_offset:
+                dumps.reverse()
+            for dump in dumps:
+                dump()
         else:
             self._emitline(f'debug dump not yet supported for "{dump_what}"')
 
@@ -1324,6 +1333,88 @@ class ReadElf:
                 if entry.command == DW_LNS_copy:
                     # Another readelf oddity...
                     self._emitline()
+
+    def _dump_debug_macinfo(self) -> None:
+        """ Dump the .debug_macinfo section
+        """
+        section = self._dwarfinfo.debug_macinfo_sec
+        if section is None:
+            return
+        if section.size == 0:
+            self._emitline(f"\nSection '{section.name}' has no debugging data.")
+            return
+        self._emitline(f'Contents of the {section.name} section:')
+        self._emitline()
+        for unit in self._dwarfinfo.iter_macinfo_units():
+            for entry in unit.iter_entries():
+                if entry.opcode == 'DW_MACINFO_start_file':
+                    self._emitline(f' {entry.opcode} - lineno: {entry.lineno} filenum: {entry.filenum}')
+                elif entry.opcode == 'DW_MACINFO_end_file':
+                    self._emitline(f' {entry.opcode}')
+                elif entry.opcode == 'DW_MACINFO_vendor_ext':
+                    self._emitline(f' {entry.opcode} - constant : {entry.constant} string : {bytes2str(entry.string)}')
+                else:
+                    self._emitline(f' {entry.opcode} - lineno : {entry.lineno} macro : {bytes2str(entry.macro)}')
+
+    def _dump_debug_macro(self) -> None:
+        """ Dump the .debug_macro section
+        """
+        section = self._dwarfinfo.debug_macro_sec
+        if section is None:
+            return
+        if section.size == 0:
+            self._emitline(f"\nSection '{section.name}' has no debugging data.")
+            return
+        self._emitline(f'Contents of the {section.name} section:')
+        self._emitline()
+        for unit in self._dwarfinfo.iter_macro_units():
+            self._emitline(f'  Offset:                      {self._format_hex(unit.offset, alternate=True)}')
+            self._emitline(f'  Version:                     {unit.version}')
+            self._emitline(f'  Offset size:                 {unit.structs.dwarf_format // 8}')
+            if unit.debug_line_offset is not None:
+                self._emitline('  Offset into .debug_line:     ' +
+                    self._format_hex(unit.debug_line_offset, alternate=True))
+            self._emitline()
+
+            for entry in unit.iter_entries():
+                opcode = entry.opcode
+                if opcode in ('DW_MACRO_define', 'DW_MACRO_undef',
+                              'DW_MACRO_define_strp', 'DW_MACRO_undef_strp',
+                              'DW_MACRO_define_strx', 'DW_MACRO_undef_strx'):
+                    # GNU readelf has no dash for the strx opcodes. It also
+                    # reads their strings without DW_AT_str_offsets_base,
+                    # which prints the wrong strings; we do not copy that.
+                    dash = '' if opcode.endswith('strx') else '- '
+                    macro = '' if entry.macro is None else bytes2str(entry.macro)
+                    self._emitline(f' {opcode} {dash}lineno : {entry.lineno} macro : {macro}')
+                elif opcode == 'DW_MACRO_start_file':
+                    filename = self._macro_filename(unit, entry.filenum)
+                    suffix = f' filename: {filename}' if filename else ''
+                    self._emitline(f' {opcode} - lineno: {entry.lineno} filenum: {entry.filenum}{suffix}')
+                elif opcode in ('DW_MACRO_define_sup', 'DW_MACRO_undef_sup'):
+                    self._emitline(f' {opcode} - lineno : {entry.lineno} macro offset : ' +
+                        self._format_hex(entry.offset, alternate=True))
+                elif opcode in ('DW_MACRO_import', 'DW_MACRO_import_sup'):
+                    self._emitline(f' {opcode} - offset : {self._format_hex(entry.offset, alternate=True)}')
+                else:
+                    self._emitline(f' {opcode}')
+            self._emitline()
+
+    def _macro_filename(self, unit, filenum: int) -> str | None:
+        """ The name of a DW_MACRO_start_file file, from the line program of
+            the unit. Like GNU readelf, only for line programs before DWARF 5.
+        """
+        if unit.debug_line_offset is None or self._dwarfinfo.debug_line_sec is None:
+            return None
+        lineprogram = self._dwarfinfo._parse_line_program_at_offset(
+            unit.debug_line_offset, unit.structs)
+        if lineprogram['version'] >= 5 or not 0 < filenum <= len(lineprogram['file_entry']):
+            return None
+        file_entry = lineprogram['file_entry'][filenum - 1]
+        name = bytes2str(file_entry.name)
+        if file_entry.dir_index:
+            name = bytes2str(lineprogram['include_directory'][file_entry.dir_index - 1]) + '/' + name
+        return name
 
     def _dump_frames_info(self, section, cfi_entries) -> None:
         """ Dump the raw call frame info in a section.
@@ -1921,7 +2012,7 @@ def main(stream: IO[str] | None = None) -> None:
             action='store', dest='debug_dump_what', metavar='<what>',
             help=(
                 'Display the contents of DWARF debug sections. <what> can ' +
-                'one of {info,decodedline,frames,frames-interp,aranges,pubtypes,pubnames,loc,Ranges}'))
+                'one of {info,decodedline,frames,frames-interp,aranges,pubtypes,pubnames,loc,Ranges,macro}'))
     argparser.add_argument('--traceback',
                            action='store_true', dest='show_traceback',
                            help='Dump the Python traceback on ELFError'
