@@ -226,6 +226,7 @@ def arm_expand_prel31(address: int, place: int) -> int:
        return: uint64
     """
     location = address & 0x7fffffff
-    if location & 0x04000000:
+    # prel31 is a 31-bit two's complement offset, so bit 30 is the sign bit.
+    if location & 0x40000000:
         location |= 0xffffffff80000000
     return location + place & 0xffffffffffffffff
