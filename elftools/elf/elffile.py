@@ -921,10 +921,10 @@ class ELFFile:
             DebugSectionDescriptor. Relocate ET_REL data if requested.
         """
         phantom_bytes = self.has_phantom_bytes()
-        # The section data is read into a new stream, for processing
-        section_stream = BytesIO()
-        section_data = section.data()
-        section_stream.write(section_data[::2] if phantom_bytes else section_data)
+        # Let BytesIO reuse the section bytes on CPython, and preserve the
+        # stream position that writing the data would have left.
+        section_stream = BytesIO(section.data()[::2] if phantom_bytes else section.data())
+        section_stream.seek(0, io.SEEK_END)
 
         # Linkers can retain relocation entries in ET_EXEC/ET_DYN files
         # (e.g. with --emit-relocs), but have already applied them. Reapplying
