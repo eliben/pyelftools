@@ -64,7 +64,7 @@ class TestRelocation(unittest.TestCase):
         # and both REL and RELA. NONE must ignore its symbol, offset and addend.
         cases = (
             ('x86', 0), ('x64', 0), ('MIPS', 0), ('ARM', 0),
-            ('AArch64', 0), ('AArch64', 256), ('64-bit PowerPC', 0),
+            ('AArch64', 0), ('AArch64', 256), ('PowerPC', 0), ('64-bit PowerPC', 0),
             ('IBM S/390', 0), ('Linux BPF - in-kernel virtual machine', 0),
             ('LoongArch', 0), ('RISC-V', 0),
         )
@@ -149,6 +149,9 @@ class TestRelocation(unittest.TestCase):
             ('tls_relocs_x64_gcc.o', {'first': 4, 'second': 0, 'buffer': 0}),
             ('tls_relocs_x64_clang.o', {'first': 0, 'second': 4, 'buffer': 0}),
             ('tls_relocs_i386_gcc.o', {'first': 4, 'second': 0, 'buffer': 0}),
+            # objdump does not apply R_PPC_DTPREL32. These are the offsets in
+            # the symbol table.
+            ('tls_relocs_ppc32_clang.o', {'first': 0, 'second': 4, 'buffer': 0}),
         ):
             with (self.subTest(filename=filename),
                   open(os.path.join(test_dir, filename), 'rb') as f):

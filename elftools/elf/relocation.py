@@ -21,6 +21,7 @@ from .enums import (
     ENUM_RELOC_TYPE_BPF,
     ENUM_RELOC_TYPE_LOONGARCH,
     ENUM_RELOC_TYPE_MIPS,
+    ENUM_RELOC_TYPE_PPC,
     ENUM_RELOC_TYPE_PPC64,
     ENUM_RELOC_TYPE_RISCV,
     ENUM_RELOC_TYPE_S390X,
@@ -265,6 +266,12 @@ def _bpf_64_32_reloc_calc_sym_plus_addend(value: int, sym_value: int, offset: in
     return (sym_value + addend) // 8 - 1
 
 
+def _ppc_reloc_calc_dtprel(value: int, sym_value: int, offset: int, addend: int = 0) -> int:
+    # The ABI points the dynamic thread pointer 0x8000 past the start of the
+    # TLS block, and compilers add 0x8000 back to get a plain offset.
+    return sym_value + addend - 0x8000
+
+
 def _riscv_reloc_calc_set6(value: int, sym_value: int, offset: int, addend: int = 0) -> int:
     return (value & 0xc0) | ((sym_value + addend) & 0x3f)
 
@@ -380,6 +387,11 @@ class RelocationHandler:
             recipe = self._RELOCATION_RECIPES_ARM.get(reloc_type, None)
         elif arch == 'AArch64':
             recipe = self._RELOCATION_RECIPES_AARCH64.get(reloc_type, None)
+        elif arch == 'PowerPC':
+            if not reloc.is_RELA():
+                raise ELFRelocationError(
+                    f'Unexpected REL relocation for PowerPC: {reloc}')
+            recipe = self._RELOCATION_RECIPES_PPC.get(reloc_type, None)
         elif arch == '64-bit PowerPC':
             recipe = self._RELOCATION_RECIPES_PPC64.get(reloc_type, None)
         elif arch == 'IBM S/390':
@@ -483,6 +495,7 @@ class RelocationHandler:
         'ARM': (ENUM_RELOC_TYPE_ARM['R_ARM_NONE'],),
         # The AArch64 ABI accepts both 0 and the historical value 256.
         'AArch64': (0, ENUM_RELOC_TYPE_AARCH64['R_AARCH64_NONE']),
+        'PowerPC': (ENUM_RELOC_TYPE_PPC['R_PPC_NONE'],),
         '64-bit PowerPC': (ENUM_RELOC_TYPE_PPC64['R_PPC64_NONE'],),
         'IBM S/390': (ENUM_RELOC_TYPE_S390X['R_390_NONE'],),
         'Linux BPF - in-kernel virtual machine': (ENUM_RELOC_TYPE_BPF['R_BPF_NONE'],),
@@ -536,6 +549,17 @@ class RelocationHandler:
         ENUM_RELOC_TYPE_MIPS['R_MIPS_64']: _RELOCATION_RECIPE_TYPE(
             bytesize=8, has_addend=True,
             calc_func=_reloc_calc_sym_plus_value),
+    }
+
+    _RELOCATION_RECIPES_PPC: Mapping[int, _RELOCATION_RECIPE_TYPE] = {
+        ENUM_RELOC_TYPE_PPC['R_PPC_ADDR32']: _RELOCATION_RECIPE_TYPE(
+            bytesize=4, has_addend=True, calc_func=_reloc_calc_sym_plus_addend),
+        ENUM_RELOC_TYPE_PPC['R_PPC_REL32']: _RELOCATION_RECIPE_TYPE(
+            bytesize=4, has_addend=True, calc_func=_reloc_calc_sym_plus_addend_pcrel),
+        # The location of a thread-local variable in the debug sections of an
+        # object file.
+        ENUM_RELOC_TYPE_PPC['R_PPC_DTPREL32']: _RELOCATION_RECIPE_TYPE(
+            bytesize=4, has_addend=True, calc_func=_ppc_reloc_calc_dtprel),
     }
 
     _RELOCATION_RECIPES_PPC64: Mapping[int, _RELOCATION_RECIPE_TYPE] = {
