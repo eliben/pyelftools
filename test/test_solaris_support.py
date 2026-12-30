@@ -10,6 +10,7 @@ import unittest
 from typing import ClassVar
 
 from elftools.elf.constants import SUNW_SYMINFO_FLAGS
+from elftools.elf.descriptions import describe_sh_type
 from elftools.elf.elffile import ELFFile
 
 
@@ -21,6 +22,8 @@ class TestSolarisSupport(unittest.TestCase):
             elf = ELFFile(f)
             syminfo_section = elf.get_section_by_name('.SUNW_syminfo')
             self.assertIsNotNone(syminfo_section)
+            self.assertEqual(describe_sh_type(syminfo_section['sh_type']),
+                             'SUNW_SYMINFO')
 
             # The test files were compiled against libc.so.1 with
             # direct binding, hence the libc symbols used
@@ -60,6 +63,8 @@ class TestSolarisSupport(unittest.TestCase):
             elf = ELFFile(f)
             ldynsym_section = elf.get_section_by_name('.SUNW_ldynsym')
             self.assertIsNotNone(ldynsym_section)
+            self.assertEqual(describe_sh_type(ldynsym_section['sh_type']),
+                             'SUNW_LDYNSYM')
 
             for symbol, ref_symbol_name in zip(
                     ldynsym_section.iter_symbols(), reference_data):
