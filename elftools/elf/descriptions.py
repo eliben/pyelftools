@@ -505,6 +505,8 @@ _DESCR_SH_TYPE = {
     "SHT_GNU_verdef": 'VERDEF',
     "SHT_GNU_verneed": 'VERNEED',
     "SHT_GNU_versym": 'VERSYM',
+    "SHT_SUNW_LDYNSYM": 'SUNW_LDYNSYM',
+    "SHT_SUNW_syminfo": 'SUNW_SYMINFO',
     "SHT_GNU_LIBLIST": 'GNU_LIBLIST',
     "SHT_AMD64_UNWIND": 'X86_64_UNWIND',
     "SHT_ARM_EXIDX": 'ARM_EXIDX',
