@@ -11,7 +11,7 @@ from __future__ import annotations
 import struct
 from typing import TYPE_CHECKING, Protocol
 
-from ..common.utils import preserve_stream_pos, struct_parse
+from ..common.utils import elf_assert, preserve_stream_pos, struct_parse
 from ..construct.lib.container import Container
 from .sections import Section
 
@@ -76,7 +76,11 @@ class ELFHashTable:
             return None
         hval = self.elf_hash(name) % self.params['nbuckets']
         symndx = self.params['buckets'][hval]
+        visited = 0
         while symndx != 0:
+            # Only a cycle can make a chain longer than the table.
+            visited += 1
+            elf_assert(visited <= self.params['nchains'], 'Hash chain has a cycle')
             sym = self._symboltable.get_symbol(symndx)
             if sym and sym.name == name:
                 return sym
