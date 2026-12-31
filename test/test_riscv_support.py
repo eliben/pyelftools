@@ -7,7 +7,7 @@
 import os
 import unittest
 
-from elftools.elf.descriptions import describe_note
+from elftools.elf.descriptions import describe_attr_tag_riscv, describe_note
 from elftools.elf.elffile import ELFFile
 
 
@@ -88,6 +88,36 @@ class TestRISCVSupport(unittest.TestCase):
                     desc = describe_note(note, elf.header['e_machine'])
                 self.assertIn(expected, desc)
 
+
+    def test_describe_attributes(self):
+        """ The RISC-V attribute tags are not contiguous, so their descriptions
+            must follow the tag numbers and not their position.
+        """
+        self.assertEqual(describe_attr_tag_riscv('TAG_STACK_ALIGN', 8, None),
+                         'Tag_RISCV_stack_align: 8-bytes')
+        self.assertEqual(describe_attr_tag_riscv('TAG_UNALIGNED_ACCESS', 1, None),
+                         'Tag_RISCV_unaligned_access: Allowed')
+        self.assertEqual(describe_attr_tag_riscv('TAG_PRIV_SPEC_MINOR', 11, None),
+                         'Tag_RISCV_priv_spec_minor: "11"')
+        self.assertEqual(describe_attr_tag_riscv('TAG_ATOMIC_ABI', 2, None),
+                         'Tag_RISCV_atomic_abi: A6S: This object uses the strengthened A6 ABI.')
+
+    def test_describe_attributes_of_clang_object(self):
+        """ Every attribute of a clang object can be described, including the
+            priv_spec_minor value clang writes, which used to raise.
+        """
+        with open(os.path.join('test', 'testfiles_for_unittests',
+                               'simple_clang.elf.riscv'), 'rb') as f:
+            elf = ELFFile(f)
+            sec = elf.get_section_by_name('.riscv.attributes')
+            self.assertIsNotNone(sec)
+            for subsec in sec.iter_subsections():
+                for subsubsec in subsec.iter_subsubsections():
+                    describe_attr_tag_riscv(
+                        subsubsec.header.tag,
+                        ' '.join(str(x) for x in subsubsec.header.extra), None)
+                    for attr in subsubsec.iter_attributes():
+                        describe_attr_tag_riscv(attr.tag, attr.value, None)
 
 if __name__ == '__main__':
     unittest.main()
