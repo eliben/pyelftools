@@ -4,12 +4,52 @@
 # Andreas Ziegler (andreas.ziegler@fau.de)
 # This code is in the public domain
 #-------------------------------------------------------------------------------
+import io
 import os
+import struct
 import unittest
 import unittest.mock
 
 from elftools.elf.elffile import ELFFile
 from elftools.elf.hash import ELFHashTable, GNUHashTable, _SymbolTable
+
+
+def build_elf_with_hash_chain(chain: int) -> bytes:
+    """ Build a minimal ELF64 file with one symbol ("foo") and a .hash
+        section with one bucket and two chains, where chains[1] is the given
+        value. A value of 1 makes the chain point to itself, any value above
+        1 makes it point outside of the table.
+    """
+    dynstr = b'\x00foo\x00'
+    shstr = b'\x00.dynstr\x00.dynsym\x00.hash\x00.shstrtab\x00'
+    nsyms = 2
+    off_dynstr = 64
+    off_dynsym = off_dynstr + len(dynstr)
+    off_hash = off_dynsym + nsyms * 24
+    # nbuckets=1, nchains=2, buckets=[1], chains=[0, chain]
+    hashdata = struct.pack('<IIII', 1, 2, 1, 0) + struct.pack('<I', chain)
+    off_shstr = off_hash + len(hashdata)
+    off_shdr = off_shstr + len(shstr)
+    off_shdr += (-off_shdr) % 8
+    ehdr = struct.pack('<16sHHIQQQIHHHHHH',
+                       b'\x7fELF\x02\x01\x01' + b'\x00' * 9,
+                       3, 62, 1, 0, 0, off_shdr, 0, 64, 0, 0, 64, 5, 4)
+    syms = b'\x00' * 24 + struct.pack('<IBBHQQ', 1, 0x12, 0, 1, 0, 0)
+
+    def shdr(name, typ, off, size, link, info, align, entsize):
+        return struct.pack('<IIQQQQIIQQ', name, typ, 0, 0, off, size,
+                           link, info, align, entsize)
+
+    shdrs = b''.join([
+        b'\x00' * 64,
+        shdr(1, 3, off_dynstr, len(dynstr), 0, 0, 1, 0),
+        shdr(9, 11, off_dynsym, nsyms * 24, 1, 1, 8, 24),
+        shdr(17, 5, off_hash, len(hashdata), 2, 0, 8, 4),
+        shdr(23, 3, off_shstr, len(shstr), 0, 0, 1, 0),
+    ])
+    data = bytearray(ehdr + dynstr + syms + hashdata + shstr)
+    data += b'\x00' * (off_shdr - len(data))
+    return bytes(data) + shdrs
 
 
 class TestELFHash(unittest.TestCase):
@@ -59,6 +99,18 @@ class TestELFHash(unittest.TestCase):
             symbol_main = hash_section.get_symbol('main')
             self.assertIsNotNone(symbol_main)
             self.assertEqual(symbol_main['st_value'], 0x400790)
+
+    def test_get_symbol_malformed_chain(self):
+        """ Verify that a chain which points to itself, or outside of the
+            table, ends the lookup instead of hanging or raising.
+        """
+        for chain in (1, 5):
+            with self.subTest(chain=chain):
+                elf = ELFFile(io.BytesIO(build_elf_with_hash_chain(chain)))
+                hash_section = elf.get_section_by_name('.hash')
+                self.assertIsNotNone(hash_section)
+                self.assertIsNotNone(hash_section.get_symbol('foo'))
+                self.assertIsNone(hash_section.get_symbol('bar'))
 
     def test_empty_table_without_header(self):
         """ Verify we can handle an empty (0 byte) ELF hash section.

@@ -74,13 +74,21 @@ class ELFHashTable:
         """
         if self.params['nbuckets'] == 0:
             return None
+        chains = self.params['chains']
         hval = self.elf_hash(name) % self.params['nbuckets']
         symndx = self.params['buckets'][hval]
-        while symndx != 0:
+        # A malformed file can make the chain point to itself or outside of
+        # the table, so walk it at most once per entry instead of following
+        # it until it ends by itself.
+        for _ in range(len(chains)):
+            if symndx >= len(chains):
+                return None
             sym = self._symboltable.get_symbol(symndx)
             if sym and sym.name == name:
                 return sym
-            symndx = self.params['chains'][symndx]
+            symndx = chains[symndx]
+            if symndx == 0:
+                break
         return None
 
     @staticmethod
