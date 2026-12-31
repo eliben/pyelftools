@@ -250,6 +250,8 @@ class GNUVerSymSection(Section):
     def num_symbols(self) -> int:
         """ Number of symbols in the table
         """
+        elf_assert(self['sh_entsize'] > 0,
+                f'Expected entry size of section {self.name!r} to be > 0')
         return self['sh_size'] // self['sh_entsize']
 
     def get_symbol(self, n: int) -> Symbol:
