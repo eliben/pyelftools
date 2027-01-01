@@ -8,11 +8,12 @@
 #-------------------------------------------------------------------------------
 from __future__ import annotations
 
+import struct
 from functools import cached_property
 from typing import IO, TYPE_CHECKING, Any, NamedTuple, Protocol
 
 from ..common.construct_utils import ULEB128
-from ..common.exceptions import ELFRelocationError
+from ..common.exceptions import ELFParseError, ELFRelocationError
 from ..common.utils import elf_assert, struct_parse
 from ..construct import Container
 from .enums import (
@@ -33,6 +34,16 @@ if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
 
     from .elffile import ELFFile
+
+
+# Elf_Rel/Elf_Rela layouts per (elfclass, is_rela), matching the construct
+# definitions in elftools.elf.structs.
+_ELF_REL_FORMAT = {
+    (32, False): 'II',
+    (32, True): 'IIi',
+    (64, False): 'QQ',
+    (64, True): 'QQq',
+}
 
 
 class Relocation:
@@ -89,6 +100,14 @@ class RelocationTable:
 
         self.entry_size = self.entry_struct.sizeof()
 
+        elfclass = self._elfstructs.elfclass
+        if elfclass == 64 and self._elfstructs.e_machine == 'EM_MIPS':
+            # 64-bit MIPS has its own r_info layout; leave it to entry_struct.
+            self._entry_format = None
+        else:
+            byte_order = '<' if self._elfstructs.little_endian else '>'
+            self._entry_format = byte_order + _ELF_REL_FORMAT[elfclass, is_rela]
+
     def is_RELA(self) -> bool:
         """ Is this a RELA relocation section? If not, it's REL.
         """
@@ -103,11 +122,36 @@ class RelocationTable:
         """ Get the relocation at index #n from the section (Relocation object)
         """
         entry_offset = self._offset + n * self.entry_size
-        entry = struct_parse(
-            self.entry_struct,
-            self._stream,
-            stream_pos=entry_offset)
+        if self._entry_format is None:
+            entry = struct_parse(
+                self.entry_struct,
+                self._stream,
+                stream_pos=entry_offset)
+        else:
+            entry = self._unpack_entry(self._entry_format, entry_offset)
         return Relocation(entry, self._elffile)
+
+    def _unpack_entry(self, entry_format: str, offset: int) -> Container:
+        """ Gives the same result as parsing entry_struct, but with a single
+            struct call, which is much faster on large relocation tables.
+        """
+        try:
+            self._stream.seek(offset)
+            data = self._stream.read(self.entry_size)
+            r_offset, r_info, *addend = struct.unpack(entry_format, data)
+        except (OverflowError, ValueError, struct.error) as e:
+            raise ELFParseError(f'Invalid relocation entry at offset {offset}') from e
+
+        # r_info is the symbol index followed by the relocation type.
+        type_bits = 8 if self._elfstructs.elfclass == 32 else 32
+        entry = Container(
+            r_offset=r_offset,
+            r_info=r_info,
+            r_info_sym=r_info >> type_bits,
+            r_info_type=r_info & ((1 << type_bits) - 1))
+        if addend:
+            entry['r_addend'] = addend[0]
+        return entry
 
     def iter_relocations(self) -> Iterator[Relocation]:
         """ Yield all the relocations in the section
