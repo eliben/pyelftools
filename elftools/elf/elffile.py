@@ -18,6 +18,7 @@ from typing import IO, TYPE_CHECKING, Any
 
 from ..common.exceptions import ELFError, ELFParseError
 from ..common.utils import elf_assert, struct_parse
+from ..construct.lib.container import Container
 from ..dwarf.dwarf_util import _file_crc32
 from ..dwarf.dwarfinfo import DebugSectionDescriptor, DwarfConfig, DWARFInfo
 from ..ehabi.ehabiinfo import EHABIInfo
@@ -47,8 +48,15 @@ if TYPE_CHECKING:
     from types import TracebackType
     from typing import Self
 
-    from ..construct.lib.container import Container
 
+# Elf_Shdr layout per (elfclass, little_endian), matching the construct
+# definition in elftools.elf.structs.
+_ELF_SHDR_STRUCT = {
+    (32, True): struct.Struct('<10I'),
+    (32, False): struct.Struct('>10I'),
+    (64, True): struct.Struct('<IIQQQQIIQQ'),
+    (64, False): struct.Struct('>IIQQQQIIQQ'),
+}
 
 _MACHINE_ARCHITECTURES = {
     'EM_M32'           : 'AT&T WE 32100',
@@ -701,7 +709,7 @@ class ELFFile:
         """ Compute the offset of section #n in the file
         """
         shentsize = self['e_shentsize']
-        if self['e_shoff'] > 0 and shentsize < self.structs.Elf_Shdr.sizeof():
+        if self['e_shoff'] > 0 and shentsize < self._shdr_struct.size:
             raise ELFError(f'Too small e_shentsize: {shentsize}')
         return self['e_shoff'] + n * shentsize
 
@@ -735,10 +743,31 @@ class ELFFile:
             msg = f"Reading section {n} at offset {stream_pos} past EOF {self.stream_len}"
             raise ELFParseError(msg)
 
-        return struct_parse(
-            self.structs.Elf_Shdr,
-            self.stream,
-            stream_pos=stream_pos)
+        # Same result as parsing Elf_Shdr, but with a single struct call, which is
+        # much faster on files with many sections.
+        try:
+            self.stream.seek(stream_pos)
+            data = self.stream.read(self._shdr_struct.size)
+            (sh_name, sh_type, sh_flags, sh_addr, sh_offset, sh_size, sh_link,
+             sh_info, sh_addralign, sh_entsize) = self._shdr_struct.unpack(data)
+        except (OverflowError, ValueError, struct.error) as e:
+            raise ELFParseError(f'Invalid section header {n} at offset {stream_pos}') from e
+
+        return Container(
+            sh_name=sh_name,
+            sh_type=self.structs.sh_type_names.get(sh_type, sh_type),
+            sh_flags=sh_flags,
+            sh_addr=sh_addr,
+            sh_offset=sh_offset,
+            sh_size=sh_size,
+            sh_link=sh_link,
+            sh_info=sh_info,
+            sh_addralign=sh_addralign,
+            sh_entsize=sh_entsize)
+
+    @cached_property
+    def _shdr_struct(self) -> struct.Struct:
+        return _ELF_SHDR_STRUCT[(self.elfclass, self.little_endian)]
 
     def _get_section_name(self, section_header: Container) -> str:
         """ Given a section header, find this section's name in the file's

@@ -84,6 +84,7 @@ class ELFStructs:
         Elf_Ehdr: Struct
         Elf_Phdr: Struct
         Elf_Shdr: Struct
+        sh_type_names: dict[int, str]
         Elf_Sym: Struct
         Elf_Rel: Struct
         Elf_Rela: Struct
@@ -250,6 +251,10 @@ class ELFStructs:
             sh_type_dict = e.ENUM_SH_TYPE_MIPS
         if self.e_machine == 'EM_RISCV':
             sh_type_dict = e.ENUM_SH_TYPE_RISCV
+
+        # Maps known sh_type values to their names, as Elf_Shdr decodes them.
+        self.sh_type_names = {
+            value: name for name, value in sh_type_dict.items() if name != '_default_'}
 
         self.Elf_Shdr = Struct('Elf_Shdr',
             self.Elf_word('sh_name'),
