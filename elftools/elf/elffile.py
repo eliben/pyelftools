@@ -451,9 +451,9 @@ class ELFFile:
             'PT_LOAD'.
         """
         for i in range(self.num_segments()):
-            segment = self.get_segment(i)
-            if type is None or segment['p_type'] == type:
-                yield segment
+            segment_header = self._get_segment_header(i)
+            if type is None or segment_header['p_type'] == type:
+                yield self._make_segment(segment_header)
 
     def address_offsets(self, start: int, size: int = 1) -> Iterator[int]:
         """ Yield a file offset for each ELF segment containing a memory region.
@@ -463,10 +463,9 @@ class ELFFile:
         """
         end = start + size
         # consider LOAD only to prevent same address being yielded twice
-        for seg in self.iter_segments(type='PT_LOAD'):
-            if (start >= seg['p_vaddr'] and
-                end <= seg['p_vaddr'] + seg['p_filesz']):
-                yield start - seg['p_vaddr'] + seg['p_offset']
+        for vaddr, filesz, offset in self._load_segment_ranges:
+            if start >= vaddr and end <= vaddr + filesz:
+                yield start - vaddr + offset
 
     def has_dwarf_info(self, strict: bool = False) -> bool:
         """ Check whether this file appears to have debugging information.
@@ -712,6 +711,16 @@ class ELFFile:
         if self['e_phoff'] > 0 and phentsize < self.structs.Elf_Phdr.sizeof():
             raise ELFError(f'Too small e_phentsize: {phentsize}')
         return self['e_phoff'] + n * phentsize
+
+    @cached_property
+    def _load_segment_ranges(self) -> list[tuple[int, int, int]]:
+        """ The (p_vaddr, p_filesz, p_offset) of each PT_LOAD segment, so that
+            address_offsets() doesn't parse the program headers on every call.
+        """
+        return [
+            (seg['p_vaddr'], seg['p_filesz'], seg['p_offset'])
+            for seg in self.iter_segments(type='PT_LOAD')
+        ]
 
     def _make_segment(self, segment_header: Container) -> Segment:
         """ Create a Segment object of the appropriate type
